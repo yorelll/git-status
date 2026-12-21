@@ -31,13 +31,13 @@ jobs:
         with:
           msystem: MINGW64
           update: false
-          install: mingw-w64-x86_64-gcc make git
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-make git
 
       - name: Build and run tests
         shell: msys2 {0}
         run: |
-          make
-          make test
+          mingw32-make
+          mingw32-make test
 
       - name: Package release artifacts
         shell: pwsh
