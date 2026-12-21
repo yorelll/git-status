@@ -13,6 +13,9 @@ COMMON_SRC = src/common/ipc.cpp src/common/pathutil.cpp src/common/pipe_client.c
 ENGINE_SRC = src/engine/git_status.cpp src/engine/repo_state.cpp
 CACHE_SRC  = src/cache/main.cpp src/cache/cache_manager.cpp src/cache/dir_watcher.cpp src/cache/ipc_server.cpp
 SHELL_SRC  = src/shell/dllmain.cpp src/shell/server.cpp src/shell/overlay.cpp src/shell/repo_lookup.cpp
+# 测试用：缓存侧全部源码（不含带 WinMain 的 main.cpp）
+CACHE_LIB_SRC = $(COMMON_SRC) $(ENGINE_SRC) src/cache/cache_manager.cpp src/cache/dir_watcher.cpp src/cache/ipc_server.cpp
+TEST_SRC   = tests/tests.cpp
 
 HEADERS = src/common/status.h src/common/ipc.h src/common/pathutil.h src/common/pipe_client.h \
           src/engine/git_status.h src/engine/repo_state.h \
@@ -23,7 +26,7 @@ LIBS_CACHE = -ladvapi32 -lshell32
 LIBS_CLI   = -ladvapi32 -lshell32
 LIBS_DLL   = -lole32 -ladvapi32 -lshell32 -luser32 -luuid
 
-.PHONY: all clean install uninstall icons
+.PHONY: all clean install uninstall icons test
 
 all: $(BIN)/GitStatusCache.exe $(BIN)/GitStatusOverlay.dll $(BIN)/GitStatusCli.exe $(BIN)/GitStatusComTest.exe $(BIN)/setup.exe
 
@@ -46,6 +49,13 @@ $(BIN)/GitStatusCache.exe: $(COMMON_SRC) $(ENGINE_SRC) $(CACHE_SRC) $(HEADERS) |
 # ── 测试工具（控制台）────────────────────────────────
 $(BIN)/GitStatusCli.exe: $(COMMON_SRC) $(ENGINE_SRC) tools/cli.cpp $(HEADERS) | $(BIN)
 	$(CXX) $(CXXFLAGS) -municode -o $@ $(COMMON_SRC) $(ENGINE_SRC) tools/cli.cpp $(LIBS_CLI) $(LDFLAGS)
+
+# ── 自动化测试（单元 + 集成；独立临时目录/管道，不影响运行中的缓存）────
+$(BIN)/GitStatusTests.exe: $(CACHE_LIB_SRC) $(TEST_SRC) $(HEADERS) | $(BIN)
+	$(CXX) $(CXXFLAGS) -municode -o $@ $(CACHE_LIB_SRC) $(TEST_SRC) $(LIBS_CLI) $(LDFLAGS)
+
+test: $(BIN)/GitStatusTests.exe
+	$(BIN)/GitStatusTests.exe
 
 # ── COM 冒烟测试（需先注册 DLL）─────────────────────
 $(BIN)/GitStatusComTest.exe: tools/comtest.cpp | $(BIN)

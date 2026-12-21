@@ -9,7 +9,8 @@ namespace gs {
 // 请求帧（长度前缀，小端）：
 //   [u32 type][u32 pathLen 字节数][path UTF-16LE 字节，含末尾 \0]
 // 响应帧：
-//   [i8 status]  StatusKind 的值（Clean/Modified/NotRepo/Unknown）
+//   [i8 status]  StatusKind 的值（Clean/Modified/Ignored/NotRepo/Unknown）；
+//                kIpcRegisterRepo 的响应：0=已受理，1=注册失败，0xFE=服务器忙（未受理）
 constexpr uint32_t kIpcQueryStatus   = 0x01;  // path → status
 constexpr uint32_t kIpcRegisterRepo  = 0x02;  // path = 仓库根目录 → 0 表示已受理
 

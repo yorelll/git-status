@@ -1,6 +1,6 @@
 @echo off
-rem 开发者后备：直接就地构建产物注册（不经 setup.exe）。
-rem 普通用户请用 bin\setup.exe。
+rem Developer fallback: register the in-place build directly (bypasses setup.exe).
+rem End users should use bin/setup.exe.
 setlocal
 cd /d "%~dp0"
 

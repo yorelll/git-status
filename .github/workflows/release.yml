@@ -1,0 +1,87 @@
+name: Release
+
+# 版本管理即打标签：推送 vX.Y.Z 标签触发构建、测试并创建 GitHub Release。
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate tag matches tools/setup_ids.h GS_VERSION
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $hdr = Get-Content tools/setup_ids.h -Raw
+          if ($hdr -notmatch 'GS_VERSION_A\s+"([^"]+)"') { throw 'GS_VERSION_A not found in tools/setup_ids.h' }
+          $ver = $Matches[1]
+          if ($ver -ne $tag) { throw "Version mismatch: tag = v$tag, GS_VERSION_A = $ver. Update tools/setup_ids.h before tagging." }
+          Write-Host "Version OK: $tag"
+
+      - name: Setup MSYS2 MinGW-w64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc make git
+
+      - name: Build and run tests
+        shell: msys2 {0}
+        run: |
+          make
+          make test
+
+      - name: Package release artifacts
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item bin/setup.exe "dist/GitStatus-Setup-$tag.exe"
+          $stage = "dist/pkg"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item bin/GitStatusOverlay.dll, bin/GitStatusCache.exe, bin/GitStatusCli.exe $stage
+          Copy-Item README.md, "User guide.md" $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/GitStatus-$tag-portable.zip"
+          Remove-Item -Recurse -Force $stage
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: GitStatus ${{ github.ref_name }}
+          files: |
+            dist/GitStatus-Setup-*.exe
+            dist/GitStatus-*-portable.zip
+          body: |
+            ## GitStatus ${{ github.ref_name }}
+
+            Windows 资源管理器 git 状态覆盖图标工具：仓库内干净 = 左下角绿色圆圈，有改动 = 红色感叹号，被 `.gitignore` 忽略的路径不显示图标。
+
+            ### 下载与安装（推荐）
+            1. 下载 `GitStatus-Setup-${{ github.ref_name }}.exe`。
+            2. 双击运行，在 UAC 提示中选择"是"，选择安装目录（默认 `Program Files\GitStatus`）。
+            3. 按提示重启资源管理器（桌面会闪一下），覆盖图标即生效。
+            4. 静默安装：`GitStatus-Setup-${{ github.ref_name }}.exe -silent -installdir "D:\Tools\GitStatus"`。
+
+            ### 卸载
+            运行安装目录下的 `uninstall.exe`，或在"控制面板 → 程序和功能"中找到 GitStatus 卸载。
+
+            ### 便携包
+            `GitStatus-${{ github.ref_name }}-portable.zip` 含 DLL、缓存进程、CLI 与文档，供开发者就地使用（注册方式见 `README.md` / `install.cmd`）。
+
+            ### 系统要求
+            Windows 10/11 x64；`git` 已在 PATH 中。
+
+            ### 使用说明摘要
+            - 任何 git 仓库内的目录/文件自动显示覆盖图标；状态变化约 1 秒内刷新。
+            - 修改 `.gitignore` 后约 2 秒内重新计算忽略/脏状态。
+            - 查询调试：`GitStatusCli.exe --query <absPath>`（状态码 0=Clean 绿、1=Modified 红、253=Ignored 无图标、254=Unknown、255=NotRepo）。
+            - 详细说明见仓库 README.md 与 User guide.md。

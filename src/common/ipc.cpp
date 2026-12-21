@@ -11,7 +11,14 @@ static std::wstring UserName() {
 }
 
 std::wstring PipeName() {
-    static std::wstring name = L"\\\\.\\pipe\\GitStatusCache_" + UserName();
+    static std::wstring name = [] {
+        // 测试隔离：环境变量 GITSTATUS_PIPE_NAME 可覆盖管道名（测试进程设置后不会与
+        // 正在运行的正式缓存进程冲突）；正式运行不设置该变量，行为不变。
+        wchar_t buf[300] = {0};
+        DWORD n = GetEnvironmentVariableW(L"GITSTATUS_PIPE_NAME", buf, 300);
+        if (n > 0 && n < 300) return std::wstring(buf, n);
+        return L"\\\\.\\pipe\\GitStatusCache_" + UserName();
+    }();
     return name;
 }
 

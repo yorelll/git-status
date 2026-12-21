@@ -23,6 +23,7 @@ static const wchar_t* Describe(StatusKind st) {
     switch (st) {
         case StatusKind::Clean: return L"Clean(绿)";
         case StatusKind::Modified: return L"Modified(红)";
+        case StatusKind::Ignored: return L"Ignored(无图标)";
         case StatusKind::NotRepo: return L"NotRepo";
         default: return L"Unknown";
     }
@@ -37,17 +38,23 @@ static void Usage() {
 }
 
 static int DoSnapshot(const std::wstring& root) {
-    std::vector<GitDirtyPath> dirty;
+    std::vector<GitEntry> entries;
     std::wstring err;
-    if (!GitStatusScan(root, {}, dirty, err)) {
+    if (!GitStatusScan(root, {}, entries, err)) {
         std::wcerr << L"扫描失败：" << err << L"\n";
         return 1;
     }
     RepoState state;
-    state.Reset(dirty);
-    std::wcout << L"== 快照（" << root << L"）脏路径 " << dirty.size() << L" 条 ==\n";
+    state.Reset(entries);
+    std::vector<GitEntry> dirty;
+    for (auto& e : entries)
+        if (!e.ignored) dirty.push_back(e);
+    std::wcout << L"== 快照（" << root << L"）脏路径 " << dirty.size()
+               << L" 条，忽略路径 " << state.IgnoredCount() << L" 条 ==\n";
     for (auto& d : dirty)
         std::wcout << (d.untracked ? L"?? " : L"   ") << d.relpath << L"\n";
+    for (auto& e : entries)
+        if (e.ignored) std::wcout << L"!! " << e.relpath << L"\n";
 
     std::wcout << L"== 聚合状态 ==\n";
     std::wcout << L"  根目录: " << Describe(state.StatusFor(L"")) << L"\n";
@@ -74,22 +81,28 @@ static int DoQuery(const std::wstring& path) {
     return 0;
 }
 
-static int DoRegister(const std::wstring& path) {
-    StatusKind st;
-    if (!PipeQuery(path, kIpcRegisterRepo, st, true)) {
+static bool RegisterConfirmed(const std::wstring& root) {
+    StatusKind st = StatusKind::Unknown;
+    if (!PipeQuery(root, kIpcRegisterRepo, st, true)) {
         std::wcerr << L"注册失败（缓存未运行？）\n";
-        return 1;
+        return false;
     }
+    if ((uint8_t)st != 0) {
+        std::wcerr << L"注册未受理（响应 " << (int)(uint8_t)st << L"，1=注册失败，254=忙）\n";
+        return false;
+    }
+    return true;
+}
+
+static int DoRegister(const std::wstring& path) {
+    if (!RegisterConfirmed(path)) return 1;
     std::wcout << L"已通知缓存注册：" << path << L"\n";
     return 0;
 }
 
 static int DoPoll(const std::wstring& root, const std::wstring& path, int seconds) {
+    if (!RegisterConfirmed(root)) return 1;
     StatusKind st;
-    if (!PipeQuery(root, kIpcRegisterRepo, st, true)) {
-        std::wcerr << L"注册失败（缓存未运行？）\n";
-        return 1;
-    }
     for (int i = 0; i < seconds * 2; ++i) {
         if (PipeQuery(path, kIpcQueryStatus, st, false)) {
             wchar_t ts[64];

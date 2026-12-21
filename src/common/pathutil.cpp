@@ -82,6 +82,8 @@ bool IsPathPrefix(const std::wstring& dir, const std::wstring& path) {
     if (path.size() < dir.size()) return false;
     if (path.size() == dir.size()) return path == dir;
     if (path.compare(0, dir.size(), dir) != 0) return false;
+    // dir 以分隔符结尾（盘根如 "d:\"）：前缀相同即是祖先，后面无需再是分隔符
+    if (dir.back() == L'\\' || dir.back() == L'/') return true;
     // 边界：dir 之后必须是分隔符
     return path[dir.size()] == L'\\' || path[dir.size()] == L'/';
 }

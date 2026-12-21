@@ -1,6 +1,6 @@
 @echo off
-rem 开发者后备：直接就地注销（不经 uninstall.exe）。
-rem 普通用户请用 安装目录\uninstall.exe。
+rem Developer fallback: unregister an in-place build directly (bypasses uninstall.exe).
+rem End users should use uninstall.exe in the install directory.
 setlocal
 cd /d "%~dp0"
 

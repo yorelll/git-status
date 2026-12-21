@@ -75,21 +75,27 @@ static bool OverlappedIo(HANDLE h, bool write, void* buf, DWORD len, DWORD timeo
 bool PipeQuery(const std::wstring& path, uint32_t type,
                StatusKind& outStatus, bool ensureRunning) {
     std::wstring pipe = PipeName();
-    for (int attempt = 0; attempt < 2; ++attempt) {
+    // ERROR_PIPE_BUSY（所有管道实例都已被占用等待监听线程建下一个实例）时排队重试：
+    // 固定 2 次尝试在并发查询（Explorer 多线程/多进程同时查询）下会偶发误失败，
+    // 改为在短截止时间内反复 WaitNamedPipe + CreateFile。
+    constexpr DWORD kQueueDeadlineMs = 500;
+    const DWORD startTick = GetTickCount();
+    bool spawned = false;
+    for (;;) {
         HANDLE h = CreateFileW(pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
                                nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             DWORD e = GetLastError();
             if (e == ERROR_PIPE_BUSY) {
-                if (!WaitNamedPipeW(pipe.c_str(), 100)) {
-                    if (attempt == 0 && ensureRunning) { SpawnCache(); Sleep(150); continue; }
-                    return false;
-                }
-                continue;  // 重试 CreateFile
+                if (GetTickCount() - startTick >= kQueueDeadlineMs) return false;
+                WaitNamedPipeW(pipe.c_str(), 50);
+                continue;
             }
-            if (e == ERROR_FILE_NOT_FOUND) {
-                if (attempt == 0 && ensureRunning) { SpawnCache(); Sleep(150); continue; }
-                return false;
+            if (e == ERROR_FILE_NOT_FOUND && ensureRunning && !spawned) {
+                spawned = true;
+                SpawnCache();
+                Sleep(150);
+                continue;
             }
             return false;
         }
@@ -108,7 +114,6 @@ bool PipeQuery(const std::wstring& path, uint32_t type,
         CloseHandle(h);
         return true;
     }
-    return false;
 }
 
 }  // namespace gs

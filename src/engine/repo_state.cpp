@@ -39,34 +39,71 @@ void RepoState::RemoveDirty(const std::wstring& rel) {
     }
 }
 
-void RepoState::Reset(const std::vector<GitDirtyPath>& dirty) {
+void RepoState::Reset(const std::vector<GitEntry>& entries) {
     dirtyPaths_.clear();
+    ignoredPaths_.clear();
     dirCount_.clear();
-    for (auto& d : dirty) AddDirty(d.relpath, d.untracked);
+    for (auto& e : entries) {
+        if (e.ignored) {
+            std::wstring k = Key(e.relpath);
+            if (!k.empty()) ignoredPaths_.insert(k);
+        } else {
+            AddDirty(e.relpath, e.untracked);
+        }
+    }
 }
 
 void RepoState::ReplaceSubtree(const std::wstring& subtreeRel,
-                               const std::vector<GitDirtyPath>& current) {
+                               const std::vector<GitEntry>& current) {
     std::wstring sub = Key(subtreeRel);
+
+    // ① 脏路径
     std::vector<std::wstring> toRemove;
     for (auto& p : dirtyPaths_)
         if (IsPathPrefix(sub, p)) toRemove.push_back(p);
-
-    std::unordered_set<std::wstring> newSet;
-    for (auto& d : current) newSet.insert(Key(d.relpath));
-
+    std::unordered_set<std::wstring> newDirty;
+    for (auto& e : current)
+        if (!e.ignored) newDirty.insert(Key(e.relpath));
     for (auto& p : toRemove)
-        if (!newSet.count(p)) RemoveDirty(p);
-    for (auto& d : current)
-        if (!IsDirty(d.relpath)) AddDirty(d.relpath, d.untracked);
+        if (!newDirty.count(p)) RemoveDirty(p);
+    for (auto& e : current)
+        if (!e.ignored && !IsDirty(e.relpath)) AddDirty(e.relpath, e.untracked);
+
+    // ② 忽略路径。注意：pathspec 落在被忽略目录内部时，git 返回的是顶层的忽略
+    // 祖先（如扫描 target\debug 返回 "target/"），它不是 sub 的孩子，因此不会被
+    // 上面的"子树内删除"误删，只需幂等插入。
+    std::vector<std::wstring> ignRemove;
+    for (auto& p : ignoredPaths_)
+        if (IsPathPrefix(sub, p)) ignRemove.push_back(p);
+    std::unordered_set<std::wstring> newIgn;
+    for (auto& e : current)
+        if (e.ignored) {
+            std::wstring k = Key(e.relpath);
+            if (!k.empty()) newIgn.insert(k);
+        }
+    for (auto& p : ignRemove)
+        if (!newIgn.count(p)) ignoredPaths_.erase(p);
+    for (auto& p : newIgn) ignoredPaths_.insert(p);
 }
 
 bool RepoState::IsDirty(const std::wstring& relpath) const {
     return dirtyPaths_.count(Key(relpath)) > 0;
 }
 
+bool RepoState::IsIgnored(const std::wstring& relpath) const {
+    std::wstring k = Key(relpath);
+    while (!k.empty()) {
+        if (ignoredPaths_.count(k)) return true;
+        size_t p = k.find_last_of(L'\\');
+        if (p == std::wstring::npos) break;
+        k.resize(p);
+    }
+    return false;
+}
+
 StatusKind RepoState::StatusFor(const std::wstring& relpath) const {
     std::wstring k = Key(relpath);
+    if (IsIgnored(k)) return StatusKind::Ignored;
     if (dirtyPaths_.count(k)) return StatusKind::Modified;
     auto it = dirCount_.find(k);
     if (it != dirCount_.end() && it->second > 0) return StatusKind::Modified;

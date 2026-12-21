@@ -34,7 +34,8 @@ extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID rclsi
 }
 
 extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow() {
-    return (g_moduleLocks == 0) ? S_OK : S_FALSE;
+    // 原子读：更新方全部走 InterlockedIncrement/Decrement
+    return (InterlockedCompareExchange(&g_moduleLocks, 0, 0) == 0) ? S_OK : S_FALSE;
 }
 
 // ── 注册表助手 ───────────────────────────────────────

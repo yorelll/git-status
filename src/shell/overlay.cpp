@@ -17,20 +17,32 @@ static std::mutex g_cacheMtx;
 static std::unordered_map<std::wstring, QueryEntry> g_queryCache;
 static constexpr DWORD kQueryTtlMs = 250;
 
-// 尽力向缓存注册仓库（30s 节流，防多进程重复刷）
-static void RegisterRepoIfNeeded(const std::wstring& root) {
+// 尽力向缓存注册仓库：成功 30s 节流，失败 1s 退避重试（冷启动时缓存可能还没建好管道，
+// 不能把失败也记成 30s 节流，否则这 30s 内该仓库所有查询都返回 NotRepo 无图标）。
+// quickRetry=true（查询显示缓存里还没有该仓库或尚未初始化）时把成功节流缩短到 2s，
+// 使服务端初始化失败/被移除后能尽快重新注册，而不是干等 30s。
+static void RegisterRepoIfNeeded(const std::wstring& root, bool quickRetry = false) {
+    struct RegState { DWORD ts; bool ok; };
     static std::mutex m;
-    static std::unordered_map<std::wstring, DWORD> reg;
+    static std::unordered_map<std::wstring, RegState> reg;
     std::wstring key = ToLowerW(Backslash(root));
     DWORD now = GetTickCount();
     {
         std::lock_guard g(m);
         auto it = reg.find(key);
-        if (it != reg.end() && now - it->second < 30000) return;
-        reg[key] = now;
+        if (it != reg.end()) {
+            DWORD win = it->second.ok ? (quickRetry ? 2000 : 30000) : 1000;
+            if (now - it->second.ts < win) return;
+        }
     }
-    StatusKind ignored;
-    PipeQuery(root, kIpcRegisterRepo, ignored, true);
+    StatusKind resp = StatusKind::Unknown;
+    // 只有服务器明确回 0（已受理）才算成功；通信失败、注册失败(1)、忙(0xFE)都按失败退避
+    bool ok = PipeQuery(root, kIpcRegisterRepo, resp, true) && (uint8_t)resp == 0;
+    {
+        std::lock_guard g(m);
+        if (reg.size() > 1024) reg.clear();
+        reg[key] = { GetTickCount(), ok };
+    }
 }
 
 bool CachedQueryStatus(const std::wstring& absPath, StatusKind& out) {
@@ -66,6 +78,10 @@ bool CachedQueryStatus(const std::wstring& absPath, StatusKind& out) {
     // 4) 管道查询
     StatusKind st = StatusKind::Unknown;
     if (!PipeQuery(absPath, kIpcQueryStatus, st, true)) return false;  // 缓存未就绪 → 无图标
+
+    // 5) 仓库在本地存在但缓存说"没有/未就绪"：说明注册丢失或初始化失败/进行中，
+    //    走 2s 短节流重试注册（AcceptRepo 幂等；初始化进行中会被直接忽略）
+    if (st == StatusKind::NotRepo || st == StatusKind::Unknown) RegisterRepoIfNeeded(root, true);
 
     {
         std::lock_guard g(g_cacheMtx);
@@ -129,7 +145,7 @@ STDMETHODIMP COverlayIcon::IsMemberOf(PCWSTR pwszPath, DWORD /*dwAttrib*/) {
     if (!CachedQueryStatus(path, st)) return S_FALSE;
     if (st == StatusKind::Clean) return (kind_ == OverlayKind::Clean) ? S_OK : S_FALSE;
     if (st == StatusKind::Modified) return (kind_ == OverlayKind::Modified) ? S_OK : S_FALSE;
-    return S_FALSE;  // NotRepo / Unknown
+    return S_FALSE;  // Ignored / NotRepo / Unknown → 无图标
 }
 
 // ── COverlayFactory ──────────────────────────────────
